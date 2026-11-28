@@ -1,215 +1,391 @@
 """
-Leak-free training script for the Water Potability app (drop-in replacement for backend/train_model.py).
+Reproducible training and evaluation script for the AquaPredict Water Potability model.
 
-What changed versus the original:
-  1. Imputer + scaler are fit on the TRAINING split only (original fit them on all data).
-  2. SMOTE / class weights are applied INSIDE each CV training fold, never before CV
-     (original ran CV on SMOTE'd data, which inflated CV accuracy by ~10 points).
-  3. Model AND resampling strategy are selected by repeated stratified CV on the training
-     split only. The test set is used once, at the end (original picked the best model by test AUC).
-  4. Reports balanced accuracy, MCC, and a bootstrap 95% CI, not just accuracy.
-  5. Saves the same artifacts app.py expects (best_model.pkl, imputer.pkl, scaler.pkl,
-     feature_names.json, model_results.json), so no app changes are required.
+Pipeline:
+  SimpleImputer(strategy="median") -> RandomForestClassifier(n_estimators=300, max_depth=20, min_samples_leaf=1, random_state=42)
 
-Run:  python train_model.py
+Evaluation protocol:
+  - Stratified 80/20 train/test split (random_state=42) -> 2,620 train / 656 test.
+  - All preprocessing (median imputation, and StandardScaler for linear/SVM CV baselines)
+    is fitted strictly inside training folds / training split.
+  - Stratified 5-fold CV on training set for tuned RF and 7 default baseline models.
+  - 30-split robustness check via StratifiedShuffleSplit(30, test_size=0.2, random_state=1).
+  - Permutation importance (macro-F1 drop) and impurity feature importances on held-out test set.
+  - Saves retrained model to backend/models/water_potability_model_retrained.joblib
+    (does NOT overwrite the provided backend/models/water_potability_model.joblib).
+  - Writes computed metrics to backend/models/model_results.json.
 """
-import os, json, pickle, warnings
+
+import json
+import os
+import warnings
+
+import joblib
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
-from sklearn.linear_model import LogisticRegression
+import sklearn
+from sklearn.dummy import DummyClassifier
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    GradientBoostingClassifier,
+    RandomForestClassifier,
+)
 from sklearn.impute import SimpleImputer
-from sklearn.preprocessing import MinMaxScaler
-from sklearn.neighbors import NearestNeighbors
-from sklearn.model_selection import train_test_split, RepeatedStratifiedKFold
-from sklearn.utils.class_weight import compute_sample_weight
-from sklearn.metrics import (accuracy_score, precision_score, recall_score, f1_score,
-                             roc_auc_score, brier_score_loss, confusion_matrix,
-                             balanced_accuracy_score, matthews_corrcoef)
+from sklearn.inspection import permutation_importance
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    accuracy_score,
+    average_precision_score,
+    balanced_accuracy_score,
+    brier_score_loss,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
+from sklearn.model_selection import StratifiedKFold, StratifiedShuffleSplit, cross_validate, train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
+from sklearn.tree import DecisionTreeClassifier
 
 warnings.filterwarnings("ignore")
+
 SEED = 42
-STRATEGIES = ["none", "class_weight", "smote"]
-
-try:
-    from xgboost import XGBClassifier
-    HAS_XGB = True
-except ImportError:
-    HAS_XGB = False
-
-try:
-    from imblearn.over_sampling import SMOTE as _ImbSMOTE
-    HAS_IMB = True
-except ImportError:
-    HAS_IMB = False
+FEATURES = [
+    "ph",
+    "Hardness",
+    "Solids",
+    "Chloramines",
+    "Sulfate",
+    "Conductivity",
+    "Organic_carbon",
+    "Trihalomethanes",
+    "Turbidity",
+]
 
 
-def smote_resample(X, y, seed=SEED, k=5):
-    """SMOTE via imbalanced-learn if installed, else a small equivalent implementation."""
-    if HAS_IMB:
-        return _ImbSMOTE(random_state=seed).fit_resample(X, y)
-    rng = np.random.RandomState(seed)
-    X, y = np.asarray(X), np.asarray(y)
-    cls, cnt = np.unique(y, return_counts=True)
-    minority, need = cls[cnt.argmin()], cnt.max() - cnt.min()
-    Xm = X[y == minority]
-    idx = NearestNeighbors(n_neighbors=k + 1).fit(Xm).kneighbors(Xm, return_distance=False)[:, 1:]
-    i = rng.randint(0, len(Xm), need)
-    j = idx[i, rng.randint(0, k, need)]
-    synth = Xm[i] + rng.rand(need, 1) * (Xm[j] - Xm[i])
-    return np.vstack([X, synth]), np.r_[y, np.full(need, minority)]
+def build_tuned_pipeline(seed=SEED):
+    return Pipeline(
+        [
+            ("imputer", SimpleImputer(strategy="median")),
+            (
+                "model",
+                RandomForestClassifier(
+                    n_estimators=300,
+                    max_depth=20,
+                    min_samples_leaf=1,
+                    random_state=seed,
+                    n_jobs=-1,
+                ),
+            ),
+        ]
+    )
 
 
-def make_model(name):
-    if name == "Logistic Regression":
-        return LogisticRegression(max_iter=1000, random_state=SEED)
-    if name == "Random Forest":
-        return RandomForestClassifier(n_estimators=300, min_samples_leaf=2, random_state=SEED, n_jobs=-1)
-    if name == "Gradient Boosting":
-        return GradientBoostingClassifier(n_estimators=200, learning_rate=0.05, max_depth=3,
-                                          subsample=0.8, random_state=SEED)
-    if name == "XGBoost":
-        return XGBClassifier(n_estimators=300, learning_rate=0.05, max_depth=4, subsample=0.8,
-                             colsample_bytree=0.8, eval_metric="logloss", random_state=SEED, n_jobs=-1)
-    raise ValueError(name)
+def evaluate_on_test(model, X_test, y_test):
+    y_pred = model.predict(X_test)
+    y_prob = model.predict_proba(X_test)[:, 1]
+    y_prob_neg = 1.0 - y_prob
 
-
-def fit_with_strategy(model_name, strategy, Xa, ya):
-    """Apply the imbalance strategy to (Xa, ya) -- always TRAINING data only -- and fit."""
-    m = make_model(model_name)
-    if strategy == "smote":
-        Xa, ya = smote_resample(Xa, ya)
-        m.fit(Xa, ya)
-    elif strategy == "class_weight":
-        if model_name in ("Logistic Regression", "Random Forest"):
-            m.set_params(class_weight="balanced"); m.fit(Xa, ya)
-        elif model_name == "XGBoost":
-            m.set_params(scale_pos_weight=(ya == 0).sum() / (ya == 1).sum()); m.fit(Xa, ya)
-        else:  # Gradient Boosting
-            m.fit(Xa, ya, sample_weight=compute_sample_weight("balanced", ya))
-    else:
-        m.fit(Xa, ya)
-    return m
-
-
-def prep_fit(X_tr):
-    imp = SimpleImputer(strategy="mean").fit(X_tr)
-    sc = MinMaxScaler().fit(imp.transform(X_tr))
-    return imp, sc
-
-
-def prep_apply(imp, sc, X):
-    return sc.transform(imp.transform(X))
-
-
-def cv_score(model_name, strategy, X_tr, y_tr):
-    """Repeated stratified CV; imputer/scaler/resampling are all fit inside each training fold."""
-    rskf = RepeatedStratifiedKFold(n_splits=5, n_repeats=3, random_state=SEED)
-    aucs, accs = [], []
-    for a, b in rskf.split(X_tr, y_tr):
-        imp, sc = prep_fit(X_tr[a])
-        Xa, Xb = prep_apply(imp, sc, X_tr[a]), prep_apply(imp, sc, X_tr[b])
-        m = fit_with_strategy(model_name, strategy, Xa, y_tr[a])
-        p = m.predict_proba(Xb)[:, 1]
-        aucs.append(roc_auc_score(y_tr[b], p)); accs.append(accuracy_score(y_tr[b], p > 0.5))
-    return float(np.mean(aucs)), float(np.std(aucs)), float(np.mean(accs)), float(np.std(accs))
-
-
-def test_metrics(y_true, p):
-    pred = (p > 0.5).astype(int)
+    tn, fp, fn, tp = confusion_matrix(y_test, y_pred).ravel()
     return {
-        "accuracy": round(accuracy_score(y_true, pred) * 100, 2),
-        "balanced_accuracy": round(balanced_accuracy_score(y_true, pred) * 100, 2),
-        "precision": round(precision_score(y_true, pred, zero_division=0), 4),
-        "recall": round(recall_score(y_true, pred, zero_division=0), 4),
-        "f1_score": round(f1_score(y_true, pred, zero_division=0), 4),
-        "mcc": round(matthews_corrcoef(y_true, pred), 4),
-        "auc_roc": round(roc_auc_score(y_true, p), 4),
-        "brier_score": round(brier_score_loss(y_true, p), 4),
-        "confusion_matrix": confusion_matrix(y_true, pred).tolist(),
+        "accuracy": round(float(accuracy_score(y_test, y_pred)), 4),
+        "balanced_accuracy": round(float(balanced_accuracy_score(y_test, y_pred)), 4),
+        "precision_potable": round(float(precision_score(y_test, y_pred, pos_label=1, zero_division=0)), 4),
+        "recall_potable": round(float(recall_score(y_test, y_pred, pos_label=1, zero_division=0)), 4),
+        "f1_potable": round(float(f1_score(y_test, y_pred, pos_label=1, zero_division=0)), 4),
+        "macro_f1": round(float(f1_score(y_test, y_pred, average="macro", zero_division=0)), 4),
+        "roc_auc": round(float(roc_auc_score(y_test, y_prob)), 4),
+        "pr_auc_potable": round(float(average_precision_score(y_test, y_prob)), 4),
+        "pr_auc_non_potable": round(float(average_precision_score(1 - y_test, y_prob_neg)), 4),
+        "brier_score": round(float(brier_score_loss(y_test, y_prob)), 4),
+        "confusion_matrix": {
+            "tn": int(tn),
+            "fp": int(fp),
+            "fn": int(fn),
+            "tp": int(tp),
+            "matrix": [[int(tn), int(fp)], [int(fn), int(tp)]],
+        },
     }
 
 
-def bootstrap_ci(y_true, p, n=1000):
-    rng = np.random.RandomState(SEED)
-    accs, aucs = [], []
-    for _ in range(n):
-        i = rng.randint(0, len(y_true), len(y_true))
-        if len(np.unique(y_true[i])) < 2:
-            continue
-        accs.append(accuracy_score(y_true[i], p[i] > 0.5)); aucs.append(roc_auc_score(y_true[i], p[i]))
-    q = lambda v: [round(float(np.percentile(v, 2.5)), 4), round(float(np.percentile(v, 97.5)), 4)]
-    return {"accuracy_ci95": q(accs), "auc_ci95": q(aucs)}
+def compute_cv_table(X_train, y_train):
+    skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)
+    scoring = {
+        "acc": "accuracy",
+        "bal_acc": "balanced_accuracy",
+        "macro_f1": "f1_macro",
+    }
+
+    candidates = [
+        (
+            "Random Forest (tuned)",
+            Pipeline(
+                [
+                    ("imputer", SimpleImputer(strategy="median")),
+                    (
+                        "model",
+                        RandomForestClassifier(
+                            n_estimators=300,
+                            max_depth=20,
+                            min_samples_leaf=1,
+                            random_state=SEED,
+                            n_jobs=-1,
+                        ),
+                    ),
+                ]
+            ),
+        ),
+        (
+            "Random Forest (default)",
+            Pipeline(
+                [
+                    ("imputer", SimpleImputer(strategy="median")),
+                    ("model", RandomForestClassifier(random_state=SEED, n_jobs=-1)),
+                ]
+            ),
+        ),
+        (
+            "Extra Trees (default)",
+            Pipeline(
+                [
+                    ("imputer", SimpleImputer(strategy="median")),
+                    ("model", ExtraTreesClassifier(random_state=SEED, n_jobs=-1)),
+                ]
+            ),
+        ),
+        (
+            "SVM-RBF (default)",
+            Pipeline(
+                [
+                    ("imputer", SimpleImputer(strategy="median")),
+                    ("scaler", StandardScaler()),
+                    ("model", SVC(random_state=SEED)),
+                ]
+            ),
+        ),
+        (
+            "Decision Tree (default)",
+            Pipeline(
+                [
+                    ("imputer", SimpleImputer(strategy="median")),
+                    ("model", DecisionTreeClassifier(random_state=SEED)),
+                ]
+            ),
+        ),
+        (
+            "Gradient Boosting (default)",
+            Pipeline(
+                [
+                    ("imputer", SimpleImputer(strategy="median")),
+                    ("model", GradientBoostingClassifier(random_state=SEED)),
+                ]
+            ),
+        ),
+        (
+            "Logistic Regression (default)",
+            Pipeline(
+                [
+                    ("imputer", SimpleImputer(strategy="median")),
+                    ("scaler", StandardScaler()),
+                    ("model", LogisticRegression(max_iter=1000, random_state=SEED)),
+                ]
+            ),
+        ),
+        (
+            "Dummy (majority class)",
+            Pipeline(
+                [
+                    ("imputer", SimpleImputer(strategy="median")),
+                    ("model", DummyClassifier(strategy="most_frequent")),
+                ]
+            ),
+        ),
+    ]
+
+    cv_table = []
+    for name, pipe in candidates:
+        res = cross_validate(pipe, X_train, y_train, cv=skf, scoring=scoring, n_jobs=1)
+        row = {
+            "model": name,
+            "accuracy_mean": round(float(np.mean(res["test_acc"])), 4),
+            "accuracy_std": round(float(np.std(res["test_acc"])), 4),
+            "balanced_accuracy_mean": round(float(np.mean(res["test_bal_acc"])), 4),
+            "balanced_accuracy_std": round(float(np.std(res["test_bal_acc"])), 4),
+            "macro_f1_mean": round(float(np.mean(res["test_macro_f1"])), 4),
+            "macro_f1_std": round(float(np.std(res["test_macro_f1"])), 4),
+        }
+        cv_table.append(row)
+        print(
+            f"  5-fold CV | {name:30s} | acc {row['accuracy_mean']:.3f}+/-{row['accuracy_std']:.3f} | "
+            f"bal-acc {row['balanced_accuracy_mean']:.3f}+/-{row['balanced_accuracy_std']:.3f} | "
+            f"macro-F1 {row['macro_f1_mean']:.3f}+/-{row['macro_f1_std']:.3f}"
+        )
+    return cv_table
+
+
+def compute_30_split_robustness(X, y):
+    sss = StratifiedShuffleSplit(n_splits=30, test_size=0.2, random_state=1)
+    accs, bal_accs, aucs = [], [], []
+    for tr_idx, te_idx in sss.split(X, y):
+        pipe = build_tuned_pipeline(SEED)
+        pipe.fit(X.iloc[tr_idx], y[tr_idx])
+        pred = pipe.predict(X.iloc[te_idx])
+        prob = pipe.predict_proba(X.iloc[te_idx])[:, 1]
+        accs.append(accuracy_score(y[te_idx], pred))
+        bal_accs.append(balanced_accuracy_score(y[te_idx], pred))
+        aucs.append(roc_auc_score(y[te_idx], prob))
+    return {
+        "n_splits": 30,
+        "test_size": 0.2,
+        "random_state": 1,
+        "accuracy_mean": round(float(np.mean(accs)), 4),
+        "accuracy_std": round(float(np.std(accs)), 4),
+        "balanced_accuracy_mean": round(float(np.mean(bal_accs)), 4),
+        "balanced_accuracy_std": round(float(np.std(bal_accs)), 4),
+        "roc_auc_mean": round(float(np.mean(aucs)), 4),
+        "roc_auc_std": round(float(np.std(aucs)), 4),
+    }
 
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
-    df = pd.read_csv(os.path.join(here, "data", "water_potability.csv"), encoding="utf-8-sig")
+    data_path = os.path.join(here, "data", "water_potability.csv")
+    models_dir = os.path.join(here, "models")
+    os.makedirs(models_dir, exist_ok=True)
+
+    df = pd.read_csv(data_path, encoding="utf-8-sig")
+    X = df[FEATURES].copy()
     y = df["Potability"].values.astype(int)
-    X = df.drop(columns="Potability")
-    feature_names = list(X.columns)
-    X = X.values.astype(float)  # NaNs kept: imputation happens inside folds
 
-    # Split BEFORE any preprocessing or resampling.
-    X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, stratify=y, random_state=SEED)
-    print(f"Train {len(y_tr)} | Test {len(y_te)} | class balance (train): {np.bincount(y_tr).tolist()}")
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, stratify=y, random_state=SEED
+    )
+    print(f"Dataset: {len(df)} rows | Train: {len(X_train)} | Test: {len(X_test)}")
 
-    model_names = ["Logistic Regression", "Random Forest", "Gradient Boosting"] + (["XGBoost"] if HAS_XGB else [])
+    # 1. Fit tuned pipeline on training split
+    retrained_pipe = build_tuned_pipeline(SEED)
+    retrained_pipe.fit(X_train, y_train)
 
-    # 1) Model x strategy selection by CV on the training split only.
-    cv_table, best_per_model = {}, {}
-    for mn in model_names:
-        best = None
-        for st in STRATEGIES:
-            auc, auc_sd, acc, acc_sd = cv_score(mn, st, X_tr, y_tr)
-            cv_table[f"{mn} | {st}"] = {"cv_auc": round(auc, 4), "cv_auc_std": round(auc_sd, 4),
-                                        "cv_acc": round(acc * 100, 2), "cv_acc_std": round(acc_sd * 100, 2)}
-            print(f"  CV  {mn:20s} {st:12s} AUC {auc:.3f}±{auc_sd:.3f}  acc {acc*100:.1f}±{acc_sd*100:.1f}")
-            if best is None or auc > best[1]:
-                best = (st, auc, acc, acc_sd)
-        best_per_model[mn] = best
+    retrained_path = os.path.join(models_dir, "water_potability_model_retrained.joblib")
+    joblib.dump(retrained_pipe, retrained_path)
+    print(f"Saved retrained pipeline to {retrained_path}")
 
-    # 2) Final fit on the full training split; evaluate on the untouched test split ONCE.
-    imp, sc = prep_fit(X_tr)
-    Xtr_s, Xte_s = prep_apply(imp, sc, X_tr), prep_apply(imp, sc, X_te)
-    results, fitted, probs = {}, {}, {}
-    for mn in model_names:
-        st = best_per_model[mn][0]
-        m = fit_with_strategy(mn, st, Xtr_s, y_tr)
-        p = m.predict_proba(Xte_s)[:, 1]
-        results[mn] = {**test_metrics(y_te, p), "strategy": st}
-        fitted[mn], probs[mn] = m, p
-        print(f"  TEST {mn:20s} [{st}] acc {results[mn]['accuracy']}  AUC {results[mn]['auc_roc']}  "
-              f"balAcc {results[mn]['balanced_accuracy']}")
+    # 2. Evaluate retrained model on held-out test set
+    test_metrics = evaluate_on_test(retrained_pipe, X_test, y_test)
+    print(f"Retrained test accuracy: {test_metrics['accuracy']:.4f} | ROC-AUC: {test_metrics['roc_auc']:.4f}")
 
-    best_name = max(model_names, key=lambda n: best_per_model[n][1])  # chosen by CV AUC, not test
-    best_model = fitted[best_name]
-    results["best_model_name"] = best_name
-    results["best_strategy"] = best_per_model[best_name][0]
-    results["cv_mean"] = round(best_per_model[best_name][2] * 100, 2)   # CV accuracy (app expects this key)
-    results["cv_std"] = round(best_per_model[best_name][3] * 100, 2)
-    results["cv_auc_mean"] = round(best_per_model[best_name][1], 4)
-    results["test_ci"] = bootstrap_ci(y_te, probs[best_name])
-    results["cv_table"] = cv_table
-    results["protocol"] = ("80/20 stratified split; imputer/scaler/resampling fit on training data only "
-                           "(inside each fold for CV); 5x3 repeated stratified CV; selection by CV AUC; "
-                           "test set evaluated once.")
-    if hasattr(best_model, "feature_importances_"):
-        fi = dict(zip(feature_names, [round(float(v), 4) for v in best_model.feature_importances_]))
-        results["feature_importance"] = dict(sorted(fi.items(), key=lambda kv: kv[1], reverse=True))
+    # 3. Verify against provided joblib model
+    provided_path = os.path.join(models_dir, "water_potability_model.joblib")
+    provided_metrics = None
+    if os.path.exists(provided_path):
+        provided_pipe = joblib.load(provided_path)
+        provided_metrics = evaluate_on_test(provided_pipe, X_test, y_test)
+        print(f"Provided  test accuracy: {provided_metrics['accuracy']:.4f} | ROC-AUC: {provided_metrics['roc_auc']:.4f}")
+        assert abs(provided_metrics["accuracy"] - 0.6601) <= 0.005, (
+            f"Provided model accuracy mismatch: {provided_metrics['accuracy']}"
+        )
+        assert abs(provided_metrics["roc_auc"] - 0.6631) <= 0.005, (
+            f"Provided model ROC-AUC mismatch: {provided_metrics['roc_auc']}"
+        )
 
-    out = os.path.join(here, "models"); os.makedirs(out, exist_ok=True)
-    for fname, obj in [("best_model.pkl", best_model), ("imputer.pkl", imp), ("scaler.pkl", sc)]:
-        with open(os.path.join(out, fname), "wb") as f:
-            pickle.dump(obj, f)
-    with open(os.path.join(out, "feature_names.json"), "w") as f:
-        json.dump(feature_names, f)
-    with open(os.path.join(out, "model_results.json"), "w") as f:
+    assert abs(test_metrics["accuracy"] - 0.6601) <= 0.005, (
+        f"Retrained accuracy mismatch: {test_metrics['accuracy']}"
+    )
+    assert abs(test_metrics["roc_auc"] - 0.6631) <= 0.005, (
+        f"Retrained ROC-AUC mismatch: {test_metrics['roc_auc']}"
+    )
+
+    # 4. Majority-class baseline on test set
+    dummy = DummyClassifier(strategy="most_frequent")
+    dummy.fit(X_train, y_train)
+    y_dummy = dummy.predict(X_test)
+    baseline_metrics = {
+        "accuracy": round(float(accuracy_score(y_test, y_dummy)), 4),
+        "balanced_accuracy": round(float(balanced_accuracy_score(y_test, y_dummy)), 4),
+        "macro_f1": round(float(f1_score(y_test, y_dummy, average="macro", zero_division=0)), 4),
+    }
+
+    # 5. Stratified 5-fold CV on training set
+    print("Running 5-fold stratified CV on training set...")
+    cv_table = compute_cv_table(X_train, y_train)
+
+    # 6. 30-split robustness
+    print("Running 30-split StratifiedShuffleSplit robustness check...")
+    robustness = compute_30_split_robustness(X, y)
+    print(
+        f"30-split: acc {robustness['accuracy_mean']:.3f}+/-{robustness['accuracy_std']:.3f} | "
+        f"bal-acc {robustness['balanced_accuracy_mean']:.3f}+/-{robustness['balanced_accuracy_std']:.3f} | "
+        f"AUC {robustness['roc_auc_mean']:.3f}+/-{robustness['roc_auc_std']:.3f}"
+    )
+
+    # 7. Permutation importance on test set (drop in macro-F1)
+    perm = permutation_importance(
+        retrained_pipe,
+        X_test,
+        y_test,
+        scoring="f1_macro",
+        n_repeats=10,
+        random_state=SEED,
+        n_jobs=1,
+    )
+    perm_importance = []
+    for i, feat in enumerate(FEATURES):
+        perm_importance.append(
+            {
+                "feature": feat,
+                "importance_mean": round(float(perm.importances_mean[i]), 4),
+                "importance_std": round(float(perm.importances_std[i]), 4),
+            }
+        )
+    perm_importance.sort(key=lambda x: x["importance_mean"], reverse=True)
+
+    # 8. Impurity feature importances
+    rf_model = retrained_pipe.named_steps["model"]
+    impurity_fi = {
+        feat: round(float(val), 4)
+        for feat, val in zip(FEATURES, rf_model.feature_importances_)
+    }
+    impurity_fi = dict(sorted(impurity_fi.items(), key=lambda kv: kv[1], reverse=True))
+
+    results = {
+        "model_name": "Random Forest Pipeline (SimpleImputer[median] + RandomForestClassifier)",
+        "hyperparameters": {
+            "imputer_strategy": "median",
+            "n_estimators": 300,
+            "max_depth": 20,
+            "min_samples_leaf": 1,
+            "random_state": SEED,
+        },
+        "features": FEATURES,
+        "n_total": int(len(df)),
+        "n_train": int(len(X_train)),
+        "n_test": int(len(X_test)),
+        "class_balance_total": {
+            "non_potable": int((y == 0).sum()),
+            "potable": int((y == 1).sum()),
+        },
+        "sklearn_version": sklearn.__version__,
+        "seed": SEED,
+        "test_metrics": test_metrics,
+        "provided_model_test_metrics": provided_metrics,
+        "majority_baseline": baseline_metrics,
+        "cv_5fold_train": cv_table,
+        "robustness_30split": robustness,
+        "permutation_importance_macro_f1": perm_importance,
+        "impurity_feature_importance": impurity_fi,
+        "protocol": (
+            "Stratified 80/20 split (seed=42) -> 2,620 train / 656 test; "
+            "median imputation fitted on training data only; test set evaluated once."
+        ),
+    }
+
+    out_json = os.path.join(models_dir, "model_results.json")
+    with open(out_json, "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)
-
-    print(f"\nBest (by CV AUC): {best_name} [{results['best_strategy']}] | "
-          f"test acc {results[best_name]['accuracy']}% | AUC {results[best_name]['auc_roc']} | "
-          f"95% CI {results['test_ci']}")
+    print(f"Wrote {out_json}")
 
 
 if __name__ == "__main__":
