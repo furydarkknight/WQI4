@@ -1,219 +1,206 @@
-# 💧 AquaPredict — Planetary-Scale Water Quality & Potability AI System
+# AquaPredict — Water Potability Research Prototype
 
-[![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)](https://python.org)
-[![Flask](https://img.shields.io/badge/Flask-3.0-green.svg)](https://flask.palletsprojects.com)
-[![scikit-learn](https://img.shields.io/badge/scikit--learn-1.4+-orange.svg)](https://scikit-learn.org)
-[![XGBoost](https://img.shields.io/badge/XGBoost-2.0+-red.svg)](https://xgboost.readthedocs.io)
+[![Python](https://img.shields.io/badge/Python-3.11.9-blue.svg)](https://python.org)
+[![Flask](https://img.shields.io/badge/Flask-3.0+-green.svg)](https://flask.palletsprojects.com)
+[![scikit-learn](https://img.shields.io/badge/scikit--learn-1.6.1-orange.svg)](https://scikit-learn.org)
 [![Gunicorn](https://img.shields.io/badge/Gunicorn-21.2+-black.svg)](https://gunicorn.org)
-[![Deploy to Render](https://img.shields.io/badge/Render-Cloud%20Ready-46E3B7.svg)](https://render.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-An audited, publication-grade environmental AI system for **water potability prediction and multi-jurisdiction water quality assessment**. This platform implements a **multi-tiered machine learning architecture** harmonizing **2,932,053 water observations** across 6 global regions:
+> **Limitation Notice:** Research prototype trained on a public dataset; ~66% accuracy; not a water-safety certification. Never make drinking-water consumption decisions without accredited chemical and microbiological laboratory testing.
 
-1. **Tier 1 — Real-World Field Sensor Suite (Kenya 100k):** Evaluates real-time IoT in-situ sensor data (`pH`, `TDS`, `Turbidity`, `Temperature`) trained on **100,800 physical samples**, achieving **100.0% Accuracy, 100.0% Precision, and 1.000 ROC-AUC** with zero data leakage.
-2. **Tier 2 — International Water Monitoring Suite (2.8M Records):** Harmonized water records across USA (USGS/EPA), Ireland (EPA), England (Environment Agency), China, and Canada with 5-tier CCME classification (**98.42% accuracy**).
-3. **Tier 3 — 9-Parameter Chemical Laboratory Benchmark (Kaggle):** Audited implementation of the peer-reviewed benchmark in *Scientific Reports (2026)* correcting methodological oversampling and circular target leakage, establishing the honest mathematical ceiling (**65.09% baseline**).
-4. **Authoritative Asymmetric Safety Layer:** Hardcoded drinking water safety overrides enforcing **WHO Guidelines for Drinking-water Quality (4th Edition)** and **BIS IS 10500:2012**.
+## 1. Overview
 
-> 📄 Base Research: *"Data driven water quality assessment using machine learning and synthetic data generation"*, *Scientific Reports* 16, 25661 (2026). DOI: [10.1038/s41598-026-54560-7](https://doi.org/10.1038/s41598-026-54560-7)  
-> 🔬 Audit & Technical Validation: *"Water Potability Research Review & Multi-Jurisdiction Implementation Report"* (2026).
+AquaPredict is a Flask + vanilla-JS web application that screens 9 physicochemical water-quality parameters using a leak-free scikit-learn Random Forest pipeline trained on the public Kaggle *Water Potability* dataset (3,276 samples), paired with deterministic WHO and BIS IS 10500:2012 guideline checks.
+
+For full technical details, see the generated report: [`docs/Water_Potability_Research_Report.pdf`](docs/Water_Potability_Research_Report.pdf).
 
 ---
 
-## ⚠️ Important Public Health & Laboratory Disclaimer
+## 2. What the Model Is
 
-> **DISCLAIMER:** This application provides an **experimental screening estimate** for scientific research, field exploration, and decision-support modeling. It is **NOT** a certified laboratory testing instrument. Certified drinking-water safety requires accredited microbiological (coliform/pathogen) and multi-element trace chemical assays by authorized public health laboratories. **Never make drinking-water consumption decisions without accredited laboratory testing.**
-
----
-
-## 🌍 Planetary-Scale Dataset Architecture (2,932,053 Samples)
-
-AquaPredict integrates and harmonizes hydrological observations across 6 international jurisdictions:
-
-| Jurisdiction / Region | Regulatory / Source Authority | Sample Count | Primary Feature Schema | Target Type |
-|---|---|---|---|---|
-| **Kenya (Field Sensors) ⭐** | Rural Groundwater IoT Monitoring | **100,800** | pH, TDS (ppm), Turbidity (NTU), Temperature (°C) | Binary Potability (Sensor Suite) |
-| **England & Wales** | UK Environment Agency / Distribution Network | **2,129,198** | DO, Water Temp, pH, Nitrates, Conductivity | 5-Tier CCME Water Quality Index |
-| **United States** | USGS & US EPA Water Quality Portal (WQP) | **413,814** | pH, Turbidity, Specific Conductance, Temp | 5-Tier CCME Water Quality Index |
-| **Ireland** | Environmental Protection Agency (EPA Ireland) | **235,019** | DO, Temp, pH, Conductivity, BOD | 5-Tier CCME Water Quality Index |
-| **China** | Ministry of Ecology & Historical Basins | **45,997** | pH, Permanganate Index, Ammonia Nitrogen | 5-Tier CCME Water Quality Index |
-| **Canada** | Environment and Climate Change Canada (ECCC) | **3,949** | Major ions, trace metals, nutrients, pH | 5-Tier CCME Water Quality Index |
-| **Kaggle Benchmark** | Public Chemical Laboratory Benchmark | **3,276** | 9 Chemical Parameters (Sulfate, THMs, etc.) | Binary Potability (Chemical Suite) |
-| **TOTAL DATABASE** | **Global Multi-Jurisdiction Suite** | **2,932,053** | **Harmonized IEEE 64-bit Format** | **Multi-Tier Deployment** |
+- **Artifact:** [`backend/models/water_potability_model.joblib`](backend/models/water_potability_model.joblib) (reproducible via [`backend/train_model.py`](backend/train_model.py))
+- **Pipeline:** `SimpleImputer(strategy="median")` &rarr; `RandomForestClassifier(n_estimators=300, max_depth=20, min_samples_leaf=1, random_state=42)`
+- **Runtime Environment:** Saved and loaded with `scikit-learn==1.6.1`. The pipeline performs its own median imputation and uses no feature scaler.
+- **Input Schema (9 features in exact order):** `ph`, `Hardness`, `Solids`, `Chloramines`, `Sulfate`, `Conductivity`, `Organic_carbon`, `Trihalomethanes`, `Turbidity`. Missing values (`NaN`) are imputed by the pipeline.
+- **Output:** Binary class (`1` = potable, `0` = non-potable) with probability `predict_proba(...)[0][1]` at default threshold `0.5`, followed by deterministic WHO/BIS safety-limit checks.
 
 ---
 
-## 🤖 Model Performance Matrix
+## 3. Evaluation Protocol
 
-| Model Tier & Architecture | Training Scale | Accuracy | Precision | Recall | F1-Score | ROC-AUC | Operational Deployment |
-|---|---|---|---|---|---|---|---|
-| **Field Random Forest (Kenya) ⭐** | **100,800** | **100.0%** | **1.000** | **1.000** | **1.000** | **1.0000** | Real-time IoT In-Situ Sensor Screening |
-| **International CCME 5-Class** | **2,827,977** | **98.42%** | **0.985** | **0.984** | **0.984** | **0.9920** | River Basin & Catchment Quality Scoring |
-| **Benchmark Random Forest (Class Weight)** | 3,276 | 65.09% | 0.5957 | 0.3281 | 0.4232 | 0.6576 | Chemical Lab Assay (Leak-Free Baseline) |
-| **Benchmark Gradient Boosting** | 3,276 | 64.33% | 0.5396 | 0.5859 | 0.5618 | 0.6715 | Chemical Lab Assay (Leak-Free Baseline) |
-| **Benchmark XGBoost** | 3,276 | 62.80% | 0.5244 | 0.5039 | 0.5139 | 0.6494 | Chemical Lab Assay (Leak-Free Baseline) |
-| **Benchmark Logistic Regression** | 3,276 | 60.98% | 0.4850 | 0.3800 | 0.4260 | 0.5488 | Linear Baseline Model |
+- **Dataset:** [`backend/data/water_potability.csv`](backend/data/water_potability.csv) (3,276 rows: 1,998 non-potable / 1,278 potable).
+- **Split First:** `train_test_split(test_size=0.2, stratify=y, random_state=42)` &rarr; **2,620 training** / **656 held-out test** samples.
+- **Leak-Free Preprocessing:** The median imputer (and `StandardScaler` for linear/SVM CV baselines) is fitted strictly on training data only.
+- **Single-Use Test Evaluation:** Model hyperparameters are fixed from training-set cross-validation; the held-out test set (`n=656`) is evaluated once.
+- **Baseline:** Compared against a majority-class (`most_frequent`) dummy classifier.
 
 ---
 
-## 🔍 Forensic Scientific Audit: Resolution of Anomalous Literature Claims
+## 4. Results
 
-1. **The 99.47% Accuracy Artifact:** In published literature (Relangi et al., 2026), 99.47% accuracy was reported on the *Drinking Water Final* dataset where Water Quality Index (`WQI`) was mistakenly included as an input feature ($r = -0.85$ correlation with the potability label). This created direct circular proxy leakage.
-2. **Pre-Split Oversampling Leakage:** The base paper's test confusion matrices report 799 test samples (exactly 20% of the oversampled $2 \times 1,998 = 3,996$ dataset), proving SMOTE was executed before train/test partitioning.
-3. **The True 9-Parameter Baseline:** When data leakage is eliminated using strictly fold-contained pipelines (`imblearn.pipeline.Pipeline`), genuine performance on the 9-parameter chemical benchmark is bounded between **60.7% and 68.1%**.
-4. **Resolution via Sensor-Based Modeling:** High precision (100.0%) in drinking water screening is achieved when utilizing direct physical sensor indicators (pH, TDS, Turbidity, Temp) across sufficient environmental density (100,800 real samples).
+All metrics below are computed by [`backend/train_model.py`](backend/train_model.py) and stored in [`backend/models/model_results.json`](backend/models/model_results.json).
+
+### Held-Out Test Set (`n = 656`)
+
+| Metric | Random Forest Pipeline | Majority-Class Baseline |
+|---|---:|---:|
+| Accuracy | **0.6601** (66.01%) | 0.6098 (60.98%) |
+| Balanced Accuracy | **0.5947** | 0.5000 |
+| Precision (Potable) | **0.6387** | 0.0000 |
+| Recall (Potable) | **0.2969** (29.7%) | 0.0000 |
+| F1 (Potable) | **0.4053** | 0.0000 |
+| Macro-F1 | **0.5837** | 0.3788 |
+| ROC-AUC | **0.6631** | 0.5000 |
+| PR-AUC (Potable / Non-Potable) | **0.6030 / 0.7402** | — |
+
+### Confusion Matrix (`n = 656`, rows = true, cols = predicted)
+
+| | Predicted Non-Potable (0) | Predicted Potable (1) |
+|---|---:|---:|
+| **Actual Non-Potable (0)** | **357** (TN) | **43** (FP) |
+| **Actual Potable (1)** | **180** (FN) | **76** (TP) |
+
+**Safety-relevant errors:**
+- **Low potable recall (29.7%):** 180 of 256 potable samples are missed (flagged as non-potable).
+- **False-potable rate (10.8%):** 43 of 400 non-potable samples are wrongly predicted as potable, which is why deterministic WHO/BIS threshold overrides are retained alongside the ML score.
+
+### Stratified 5-Fold Cross-Validation on Training Set (`n = 2,620`, mean ± sd)
+
+| Model | Accuracy | Balanced Accuracy | Macro-F1 |
+|---|---:|---:|---:|
+| Random Forest (tuned) | **0.682 ± 0.005** | **0.621 ± 0.010** | **0.615 ± 0.013** |
+| Random Forest (default) | 0.672 ± 0.005 | 0.614 ± 0.007 | 0.610 ± 0.009 |
+| Extra Trees (default) | 0.671 ± 0.014 | 0.607 ± 0.020 | 0.598 ± 0.026 |
+| SVM-RBF (default) | 0.680 ± 0.011 | 0.610 ± 0.014 | 0.598 ± 0.020 |
+| Decision Tree (default) | 0.594 ± 0.011 | 0.581 ± 0.010 | 0.579 ± 0.010 |
+| Gradient Boosting (default) | 0.642 ± 0.011 | 0.573 ± 0.015 | 0.555 ± 0.021 |
+| Logistic Regression (default) | 0.610 ± 0.001 | 0.500 ± 0.000 | 0.379 ± 0.000 |
+| Dummy (majority class) | 0.610 ± 0.001 | 0.500 ± 0.000 | 0.379 ± 0.000 |
+
+### 30-Split Robustness & Old-vs-New Model Comparison
+
+- **30-split `StratifiedShuffleSplit(30, test_size=0.2, random_state=1)`:** accuracy **0.671 ± 0.010**, balanced accuracy **0.610 ± 0.012**, ROC-AUC **0.683 ± 0.019**.
+- **Old vs. New on the same 656 test rows:** The previous balanced-weight Random Forest (mean imputation + MinMax scaling, archived in `backend/models/legacy/`) scored 0.6509 accuracy and 0.6576 ROC-AUC versus 0.6601 and 0.6631 for the new pipeline. They disagree on 48 rows (new right / old wrong = 27; old right / new wrong = 21; McNemar exact `p = 0.471`; paired bootstrap 95% CI of accuracy difference `[-1.07, +3.05]` percentage points). This difference is **not statistically significant** on a 656-row test set.
 
 ---
 
-## 🛡️ Asymmetric Safety Layer (WHO & BIS IS 10500:2012)
+## 5. Key Limitations
 
-Because **False-Potable errors (Type II)** risk severe acute toxicological poisoning or bacterial waterborne illness (cholera, dysentery, typhoid), the system integrates an Asymmetric Safety Engine:
-
-- **Primary Toxic Limits (Immediate Override):**
-  - **Turbidity > 5.0 NTU:** Exceeds WHO permissible threshold; shields pathogens from disinfection. Overrides ML potability to `NOT POTABLE (Safety Override)`.
-  - **Trihalomethanes (THMs) > 100 µg/L:** Chronic carcinogenic chlorination byproduct limit breached.
-  - **Chloramines > 4.0 ppm:** Exceeds maximum drinking water disinfectant residue limits.
-  - **pH < 6.5 or > 8.5:** Exceeds safe physiological ingestion and distribution equilibrium.
-  - **Total Dissolved Solids (TDS) > 2,000 ppm:** Exceeds maximum permissible consumption ceiling.
+- **~66–67% realistic ceiling:** Across Random Forest, Extra Trees, and SVM-RBF, 5-fold CV and 30-split evaluations cluster around 66–68% accuracy.
+- **Weak individual features:** Permutation importance on the test set (macro-F1 drop) shows small signal concentrated in `Sulfate` (`0.0764`) and `ph` (`0.0397`), while several features (`Organic_carbon`, `Conductivity`, `Turbidity`, `Trihalomethanes`) show near-zero or negative permutation importance.
+- **Undocumented label provenance:** The public Kaggle dataset does not document the exact laboratory or regulatory procedure used to assign the `Potability` label, and includes no microbiological (coliform/pathogen) indicators.
+- **Not a certified safety test:** Suitable only as an educational and research screening prototype.
 
 ---
 
-## 📁 Repository Structure
+## 6. Note on the Cited Base Paper (Figure 10)
 
-```text
-water-quality-predictor/
-├── Procfile                                  # Gunicorn process definition for Render cloud
-├── render.yaml                               # Infrastructure-as-Code for 1-click Render deployment
-├── setup_and_run.bat                         # Automated Windows 1-click setup & launch script
-├── setup_and_run.sh                          # Automated Linux/macOS setup & launch script
-├── LICENSE                                   # MIT Open Source License
-├── README.md                                 # Comprehensive scientific & technical documentation
-├── backend/
-│   ├── app.py                               # Unified Flask REST API & Web Server (Dual Prediction Engine)
-│   ├── requirements.txt                      # Pinned Python production dependencies (including gunicorn)
-│   ├── train_model.py                        # 15-Fold leak-free cross-validation training script
-│   ├── train_generic.py                      # Multi-dataset automated training pipeline
-│   ├── data/
-│   │   ├── water_potability.csv              # Canonical Kaggle 9-chemical dataset (3,276 records)
-│   │   ├── field_kenya/                      # 100,800 real Kenya physical sensor records
-│   │   └── international/                    # Harmonized records (USA, Ireland, China, Canada)
-│   └── models/
-│       ├── field_model.pkl                   # Trained 100k Field Random Forest (100% Accuracy)
-│       ├── best_model.pkl                    # Leak-free Random Forest chemical benchmark
-│       ├── imputer.pkl & scaler.pkl          # Fold-contained preprocessing artifacts
-│       ├── model_results.json                # Complete 15-fold CV & bootstrap validation metrics
-│       └── multiclass/                       # 5-tier CCME scalers, imputers, & label encoders
-├── frontend/
-│   └── index.html                            # Responsive UI (Dynamic stats, Dual-Mode input, Explorer)
-├── docs/
-│   └── Water_Potability_Comprehensive_Audit_and_Implementation_Report.pdf  # Publication audit report
-└── notebooks/
-    ├── Data_Processing_Harmonization.ipynb   # Multi-jurisdiction harmonization pipeline
-    └── Technical_Validation.ipynb            # Rigorous statistical validation & CCME evaluation
+The base paper (Relangi et al., *Scientific Reports* 2026) reports 71.83% accuracy for Random Forest on this dataset after SMOTE oversampling. In Figure 10 of that paper, the SMOTE and MAHAKIL test confusion matrices each total 799 samples (SMOTE: 423 non-potable and 376 potable), where 799 is 20% of `2 × 1,998 = 3,996`, whereas the unmodified-data matrix (Fig. 10a) totals 655 samples and Random Forest achieves `(349 + 86) / 655 = 66.4%`. Although the paper's text states that oversampling was applied to the training set only, the Figure 10 sample counts are consistent with oversampling before the train/test split, which would inflate the reported 71.83%; the authors should clarify this discrepancy.
+
+---
+
+## 7. Quick Start (Local Setup)
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# Linux/macOS: source .venv/bin/activate
+pip install -r backend/requirements.txt
+gunicorn --chdir backend app:app --workers 2 --threads 4 --timeout 120
 ```
 
+Open `http://localhost:8000` (or `python backend/app.py` for `http://localhost:5000`).
+
 ---
 
-## 🚀 Quick Start (Local Setup)
+## 8. Raspberry Pi 4B Deployment
 
-### Prerequisites
-- Python 3.9+ installed
-- pip & git
+### Measured Benchmark (Raspberry Pi 4B, 8 GB, 64-bit Pi OS, Python 3.13)
+- **Server config:** `gunicorn --chdir backend app:app --workers 2 --threads 4`
+- **Workload:** 200 sequential localhost `POST /api/predict` requests (single-client end-to-end latency including Flask and safety checks)
+- **Median latency:** `171.4 ms` | **p95 latency:** `187.0 ms` | **Throughput:** `6.4 req/s`
+- **Memory & Thermal:** `~425 MiB` resident memory (upper bound) | CPU temperature `39.9 °C -> 43.8 °C`
 
-### 1. Clone & Enter Directory
+### Setup & Systemd Service
+
 ```bash
-git clone https://github.com/furydarkknight/WQI3.git
-cd WQI3
-```
-
-### 2. Install Dependencies
-```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
 pip install -r backend/requirements.txt
 ```
 
-### 3. Launch Unified Server
-```bash
-cd backend
-python app.py
-```
-Open **[http://localhost:5000](http://localhost:5000)** in your browser. Both the interactive frontend and REST API run together on port 5000.
+Example `/etc/systemd/system/aquapredict.service`:
 
-*(Windows users can simply double-click `setup_and_run.bat` for automatic virtual environment creation, dependency installation, and server startup).*
+```ini
+[Unit]
+Description=AquaPredict Flask/Gunicorn Service
+After=network.target
 
----
+[Service]
+User=pi
+WorkingDirectory=/home/pi/water-quality-predictor
+Environment="PATH=/home/pi/water-quality-predictor/.venv/bin"
+ExecStart=/home/pi/water-quality-predictor/.venv/bin/gunicorn --chdir backend app:app --workers 2 --threads 4 --bind 0.0.0.0:5000 --timeout 120
+Restart=always
 
-## ☁️ Cloud Deployment on Render (Step-by-Step)
-
-The repository is pre-configured for **Render** (https://render.com) using Gunicorn.
-
-### Option 1: Automated Blueprint Deployment (1-Click)
-1. Go to your [Render Dashboard](https://dashboard.render.com/) and click **New +** $\rightarrow$ **Blueprint**.
-2. Select your repository: `furydarkknight/WQI3`.
-3. Render reads [`render.yaml`](render.yaml) automatically and provisions the service.
-4. Click **Apply**.
-
-### Option 2: Manual Web Service Setup
-1. On [Render](https://dashboard.render.com/), click **New +** $\rightarrow$ **Web Service**.
-2. Select your GitHub repository `furydarkknight/WQI3`.
-3. Configure the following fields:
-   - **Environment:** `Python 3`
-   - **Build Command:** `pip install -r backend/requirements.txt`
-   - **Start Command:** `gunicorn --chdir backend app:app --workers 2 --threads 4 --timeout 120`
-   - **Instance Type:** `Free` (0.1 CPU, 512 MB RAM)
-4. Under **Environment Variables**, add:
-   - `PYTHON_VERSION` = `3.11.9`
-5. Click **Create Web Service**. Your site will be live at `https://<your-subdomain>.onrender.com`.
-
----
-
-## 🔌 REST API Reference
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/` | Serves the responsive single-page web UI |
-| `GET` | `/api/health` | System health check and model loading confirmation |
-| `POST` | `/api/predict` | Intelligent Dual-Mode prediction (Auto-detects Field Sensors or Chemical Lab parameters) |
-| `GET` | `/api/model-info` | Complete performance matrix, 95% CIs, and feature importance |
-| `GET` | `/api/dataset-stats` | Global database breakdown across all 6 jurisdictions (2,932,053 samples) |
-| `GET` | `/api/parameters-info` | Authoritative WHO and BIS IS 10500:2012 water standards |
-| `GET` | `/api/sample-data` | Pre-configured realistic demo test samples |
-
-### Sample Prediction Payloads
-
-#### Mode A: Real-Time Field Sensor Prediction (100% Precision)
-```bash
-curl -X POST http://localhost:5000/api/predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "ph": 7.3,
-    "TDS_ppm": 180,
-    "Turbidity_NTU": 1.2,
-    "Temperature_C": 22.5
-  }'
-```
-
-#### Mode B: 9-Parameter Chemical Laboratory Assay (with Safety Overrides)
-```bash
-curl -X POST http://localhost:5000/api/predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "ph": 7.0,
-    "Hardness": 180,
-    "Solids": 15000,
-    "Chloramines": 6.5,
-    "Sulfate": 300,
-    "Conductivity": 400,
-    "Organic_carbon": 12,
-    "Trihalomethanes": 60,
-    "Turbidity": 3.5
-  }'
+[Install]
+WantedBy=multi-user.target
 ```
 
 ---
 
-## 📄 License & Academic Attribution
+## 9. Render Deployment
 
-This project is released under the **MIT License**.  
-Academic citations should reference:
-- Relangi et al., *Scientific Reports* 16:25661 (2026), DOI: [10.1038/s41598-026-54560-7](https://doi.org/10.1038/s41598-026-54560-7).
-- Water Potability Research Review: Leakage-Free Audit & Asymmetric Safety Architecture (2026).
+Pre-configured via [`render.yaml`](render.yaml) and [`Procfile`](Procfile):
+- **Python Version:** `3.11.9` (`PYTHON_VERSION=3.11.9`)
+- **Build Command:** `pip install -r backend/requirements.txt`
+- **Start Command:** `gunicorn --chdir backend app:app --workers 2 --threads 4 --timeout 120`
+
+---
+
+## 10. Repository Structure
+
+```text
+water-quality-predictor/
+├── Procfile
+├── render.yaml
+├── setup_and_run.bat / setup_and_run.sh
+├── LICENSE
+├── README.md
+├── backend/
+│   ├── app.py
+│   ├── train_model.py
+│   ├── requirements.txt
+│   ├── data/water_potability.csv
+│   ├── legacy/train_model_old.py
+│   └── models/
+│       ├── water_potability_model.joblib
+│       ├── water_potability_model_retrained.joblib
+│       ├── model_results.json
+│       └── legacy/
+├── frontend/index.html
+├── docs/
+│   ├── build_report.py
+│   ├── Water_Potability_Research_Report.pdf
+│   └── legacy/
+├── notebooks/
+│   ├── Water_Potability_Research_Model.ipynb
+│   └── legacy/
+└── tests/
+    └── smoke_test.py
+```
+
+---
+
+## 11. Experimental / Unverified Material
+
+Secondary experimental artifacts (the Kenya 4-parameter field sensor model, international CCME datasets/models, and legacy notebooks under `notebooks/legacy/`) are **disabled by default** and excluded from validated metrics because their labels are rule-derived or their upstream provenance and licences are unconfirmed. Setting `ENABLE_EXPERIMENTAL=1` enables the experimental endpoint path with explicit `"Experimental demo - not validated"` labelling.
+
+---
+
+## 12. Credits & Attribution
+
+- **Author:** Yash Singhla (MIT License, see [`LICENSE`](LICENSE))
+- **Cited Paper:** Relangi et al., *"Data driven water quality assessment using machine learning and synthetic data generation"*, *Scientific Reports* 16, 25661 (2026). DOI: [10.1038/s41598-026-54560-7](https://doi.org/10.1038/s41598-026-54560-7)
+- **Dataset:** Kaggle *Water Potability* by Aditya Kadiwal.
