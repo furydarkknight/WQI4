@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AquaPredict — AI-Powered Water Quality Prediction</title>
+  <title>AquaPredict — Water Potability Research Prototype</title>
   <style>
     /* ─── Reset & Base ─────────────────────────────────────── */
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -379,10 +379,6 @@
     .toast.success { background: var(--green); }
 
     /* ─── Confusion matrix ──────────────────────────────────── */
-    .cm-grid {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
-      max-width: 240px; margin: 12px auto;
-    }
     .cm-cell {
       padding: 16px; border-radius: 6px;
       text-align: center; font-size: .85rem; font-weight: 700;
@@ -401,22 +397,6 @@
     }
     footer a { color: #60a5fa; text-decoration: none; }
     footer a:hover { text-decoration: underline; }
-
-    /* ─── API status pill ───────────────────────────────────── */
-    .api-status {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 4px 12px; border-radius: 20px; font-size: .78rem; font-weight: 600;
-    }
-    .api-status.online  { background: #dcfce7; color: #166534; }
-    .api-status.offline { background: #fee2e2; color: #991b1b; }
-    .api-dot {
-      width: 8px; height: 8px; border-radius: 50%;
-      background: currentColor; animation: pulse-dot 2s infinite;
-    }
-    @keyframes pulse-dot {
-      0%, 100% { opacity: 1; }
-      50% { opacity: .4; }
-    }
   </style>
 </head>
 <body>
@@ -436,25 +416,24 @@
   </div>
 </nav>
 
-  <!-- Water Safety & Laboratory Testing Disclaimer Banner -->
+  <!-- Limitation & Water Safety Disclaimer Banner -->
   <div style="background: #fffbeb; border-bottom: 2px solid #f59e0b; padding: 12px 24px; font-size: 0.88rem; color: #92400e; display: flex; align-items: center; justify-content: center; gap: 10px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
     <span style="font-size: 1.2rem;">⚠️</span>
-    <span><strong>PUBLIC HEALTH &amp; LAB TESTING DISCLAIMER:</strong> This platform provides an experimental decision-support screening estimate based on mathematical models. It is <strong>NOT</strong> a certified laboratory test and cannot confirm water safety. For consumption decisions, certified laboratory testing is mandatory.</span>
+    <span><strong>LIMITATION NOTICE:</strong> Research prototype trained on a public dataset; ~66% accuracy; not a water-safety certification. For drinking-water decisions, accredited laboratory chemical and bacteriological testing is mandatory.</span>
   </div>
-
 
 <!-- ──────────── HERO ─────────────────────── -->
 <section class="hero">
-  <h1>AI-Powered <span>Water Quality Assessment</span><br>&amp; Global Potability Platform</h1>
+  <h1>AquaPredict — <span>Water Potability</span><br>Research Prototype</h1>
   <p>
-    Enterprise water potability analysis powered by multi-jurisdiction machine learning trained on over <strong>2.9 Million water records</strong> across 6 global regions (USA, Ireland, China, Canada, England, Kenya) and WHO/BIS Standards.
+    9-parameter physicochemical water potability screening using a leak-free scikit-learn Random Forest pipeline
+    trained on <strong>3,276 samples</strong> from the public Kaggle Water Potability dataset, paired with WHO &amp; BIS IS 10500:2012 guideline checks.
   </p>
   <div class="hero-badges">
-    <span class="badge">🌍 2,932,053 Water Samples</span>
-    <span class="badge" style="background:rgba(22,163,74,.2);border-color:#16a34a;color:#15803d;font-weight:700;">🎯 100.0% Field Accuracy &amp; Precision</span>
-    <span class="badge">🤖 Random Forest + XGBoost</span>
-    <span class="badge">🏆 WHO &amp; BIS IS 10500</span>
-    <span class="badge">🌐 6 Global Water Regions</span>
+    <span class="badge">📊 3,276 Public Samples (2,620 Train / 656 Test)</span>
+    <span class="badge">🤖 Random Forest Pipeline (Median Imputer + RF 300)</span>
+    <span class="badge">🏆 WHO &amp; BIS IS 10500 Checks</span>
+    <span class="badge">🔬 Leak-Free Evaluation</span>
     <span id="apiStatusBadge" class="badge">⚡ Checking API...</span>
   </div>
 </section>
@@ -465,43 +444,42 @@
   <!-- ── Stats row ── -->
   <div class="stats-row" id="statsRow">
     <div class="stat-card">
-      <span class="val" style="color:var(--blue-light);">2,932,053</span>
-      <span class="lbl">Total Samples in Database</span>
+      <span class="val" id="statSamples" style="color:var(--blue-light);">3,276</span>
+      <span class="lbl">Dataset Samples (2,620 / 656 split)</span>
     </div>
     <div class="stat-card">
-      <span class="val" id="statAccuracy" style="color:var(--green);">100.0%</span>
-      <span class="lbl">Peak Model Accuracy (100k Dataset)</span>
+      <span class="val" id="statAccuracy" style="color:var(--green);">--%</span>
+      <span class="lbl">Held-Out Test Accuracy</span>
     </div>
     <div class="stat-card">
-      <span class="val" id="statAUC" style="color:var(--blue-mid);">1.000</span>
-      <span class="lbl">Peak ROC-AUC Score</span>
+      <span class="val" id="statAUC" style="color:var(--blue-mid);">--</span>
+      <span class="lbl">Held-Out ROC-AUC</span>
     </div>
     <div class="stat-card">
-      <span class="val">6 Regions</span>
-      <span class="lbl">Global Hydrological Coverage</span>
+      <span class="val" id="statRecall" style="color:var(--yellow);">--%</span>
+      <span class="lbl">Potable Recall (Test Set)</span>
     </div>
     <div class="stat-card">
-      <span class="val">15-Fold</span>
-      <span class="lbl">Repeated Stratified CV (Leak-Free)</span>
+      <span class="val">5-Fold CV</span>
+      <span class="lbl">+ 30-Split Robustness Check</span>
     </div>
   </div>
 
   <!-- ── Predict section ── -->
   <section id="predict">
     <h2 class="section-title">🔬 Water Quality Predictor</h2>
-    <p class="section-sub">Enter the water sample parameters below. Leave fields blank for auto-imputation via mean values.</p>
+    <p class="section-sub">Enter the 9 physicochemical water parameters below. Blank fields are imputed using the training-set median inside the pipeline.</p>
 
     <div class="predictor-grid">
       <!-- Left: Form -->
       <div class="card">
         <div class="card-title">📋 Input Parameters</div>
 
-        <div class="sample-btns">
+        <div class="sample-btns" id="sampleBtns">
           <span style="font-size:.8rem;color:var(--muted);align-self:center;margin-right:4px;">Load sample:</span>
-          <button class="sample-btn" onclick="loadSample(0)">Clean Tap Water (Potable)</button>
-          <button class="sample-btn" onclick="loadSample(1)" style="border-color:#16a34a;color:#16a34a;font-weight:600;">🇰🇪 Kenya 100k Field Safe Source (100% Prec.)</button>
-          <button class="sample-btn" onclick="loadSample(2)">Industrial Runoff (Hazard)</button>
-          <button class="sample-btn" onclick="loadSample(3)">High-Turbidity (Pathogen Risk)</button>
+          <button class="sample-btn" onclick="loadSample(0)">Municipal Tap Baseline</button>
+          <button class="sample-btn" onclick="loadSample(1)">Industrial Runoff (Hazard)</button>
+          <button class="sample-btn" onclick="loadSample(2)">High-Turbidity (Pathogen Risk)</button>
         </div>
 
         <div class="param-grid" id="paramGrid">
@@ -536,14 +514,14 @@
   <!-- ── Analytics tabs ── -->
   <section id="analytics" style="margin-bottom:40px;">
     <h2 class="section-title">📈 Model Analytics</h2>
-    <p class="section-sub">Performance metrics of all four ML models trained on the water potability dataset.</p>
+    <p class="section-sub">Metrics loaded dynamically from <code>/api/model-info</code> (computed from <code>model_results.json</code>).</p>
 
     <div class="card tabs">
       <div class="tab-list">
         <button class="tab-btn active" onclick="switchTab('comparison')">Model Comparison</button>
         <button class="tab-btn" onclick="switchTab('features')">Feature Importance</button>
         <button class="tab-btn" onclick="switchTab('confusion')">Confusion Matrix</button>
-        <button class="tab-btn" onclick="switchTab('international')">Global 2.9M Datasets</button>
+        <button class="tab-btn" id="tabBtnInternational" style="display:none;" onclick="switchTab('international')">Experimental Datasets</button>
         <button class="tab-btn" onclick="switchTab('research')">Research Summary</button>
       </div>
 
@@ -555,11 +533,11 @@
               <tr>
                 <th>Model</th>
                 <th>Accuracy (%)</th>
+                <th>Balanced Acc (%)</th>
                 <th>AUC-ROC</th>
-                <th>F1-Score</th>
-                <th>Precision</th>
-                <th>Recall</th>
-                <th>Brier Score</th>
+                <th>Macro-F1</th>
+                <th>Precision (Potable)</th>
+                <th>Recall (Potable)</th>
               </tr>
             </thead>
             <tbody id="compTableBody">
@@ -568,15 +546,14 @@
           </table>
         </div>
         <p style="font-size:.78rem;color:var(--muted);margin-top:12px;">
-          * Highlighted row = best model used for predictions. Dataset: Water Potability (3,276 samples) with SMOTE balancing. 80/20 train-test split.
+          * Highlighted row = active Random Forest Pipeline evaluated once on the held-out 656-sample test set. Other rows show 5-fold stratified CV on the 2,620-sample training split.
         </p>
       </div>
 
       <!-- Tab: Features -->
       <div class="tab-panel" id="tab-features">
         <p style="font-size:.9rem;color:var(--muted);margin-bottom:20px;">
-          Feature importance shows which parameters the model relies on most for its predictions.
-          Higher values indicate stronger predictive power.
+          Impurity-based feature importance from the fitted Random Forest pipeline (with permutation importance available in <code>/api/model-info</code>).
         </p>
         <div class="feat-chart" id="featChart">
           <p style="color:var(--muted);">Loading feature data...</p>
@@ -585,15 +562,9 @@
 
       <!-- Tab: Confusion Matrix -->
       <div class="tab-panel" id="tab-confusion">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
-          <p id="cmSubtitle" style="font-size:.9rem;color:var(--muted);margin:0;">
-            Confusion matrix for the <strong>Field Sensor Random Forest Model</strong> (100,800 real samples — 100.0% Accuracy & 100.0% Precision).
-          </p>
-          <div style="display:flex;gap:8px;">
-            <button id="btnCmField" class="btn btn-sm btn-primary" onclick="setConfusionModel('field')" style="padding:6px 12px;font-size:0.82rem;cursor:pointer;">⭐ 100k Field Model (100%)</button>
-            <button id="btnCmBench" class="btn btn-sm btn-outline" onclick="setConfusionModel('benchmark')" style="padding:6px 12px;font-size:0.82rem;cursor:pointer;">🔬 9-Param Benchmark (65.1%)</button>
-          </div>
-        </div>
+        <p id="cmSubtitle" style="font-size:.9rem;color:var(--muted);margin-bottom:16px;">
+          Loading confusion matrix from <code>/api/model-info</code>...
+        </p>
 
         <div style="display:flex;gap:40px;flex-wrap:wrap;align-items:flex-start;">
           <div>
@@ -611,22 +582,22 @@
                 <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center;">
                   <div style="width:75px;font-size:.8rem;font-weight:600;color:var(--muted);">Not Potable</div>
                   <div class="cm-cell cm-tn" id="cmTN" style="width:125px;min-height:75px;display:flex;flex-direction:column;justify-content:center;">
-                    <span id="valTN" style="font-size:1.4rem;font-weight:700;">70,560</span>
+                    <span id="valTN" style="font-size:1.4rem;font-weight:700;">--</span>
                     <span class="cm-label">True Negative (TN)</span>
                   </div>
                   <div class="cm-cell cm-fp" id="cmFP" style="width:125px;min-height:75px;display:flex;flex-direction:column;justify-content:center;">
-                    <span id="valFP" style="font-size:1.4rem;font-weight:700;">0</span>
+                    <span id="valFP" style="font-size:1.4rem;font-weight:700;">--</span>
                     <span class="cm-label">False Positive (FP)</span>
                   </div>
                 </div>
                 <div style="display:flex;gap:6px;align-items:center;">
                   <div style="width:75px;font-size:.8rem;font-weight:600;color:var(--muted);">Potable</div>
                   <div class="cm-cell cm-fn" id="cmFN" style="width:125px;min-height:75px;display:flex;flex-direction:column;justify-content:center;">
-                    <span id="valFN" style="font-size:1.4rem;font-weight:700;">0</span>
+                    <span id="valFN" style="font-size:1.4rem;font-weight:700;">--</span>
                     <span class="cm-label">False Negative (FN)</span>
                   </div>
                   <div class="cm-cell cm-tp" id="cmTP" style="width:125px;min-height:75px;display:flex;flex-direction:column;justify-content:center;">
-                    <span id="valTP" style="font-size:1.4rem;font-weight:700;">30,240</span>
+                    <span id="valTP" style="font-size:1.4rem;font-weight:700;">--</span>
                     <span class="cm-label">True Positive (TP)</span>
                   </div>
                 </div>
@@ -636,96 +607,31 @@
 
           <div style="flex:1;min-width:260px;">
             <div class="info-box" style="margin-bottom:12px;padding:16px;">
-              <h4 id="cmMetricsTitle" style="color:var(--blue-dark);margin-bottom:10px;">Classification Diagnostics</h4>
+              <h4 id="cmMetricsTitle" style="color:var(--blue-dark);margin-bottom:10px;">Held-Out Test Diagnostics</h4>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:0.85rem;">
-                <div><span style="color:var(--muted);">Accuracy:</span> <br/><span id="cmMetricAcc" style="color:var(--green);font-size:1.1rem;font-weight:700;">100.0%</span></div>
-                <div><span style="color:var(--muted);">Precision:</span> <br/><span id="cmMetricPrec" style="color:var(--blue-mid);font-size:1.1rem;font-weight:700;">100.0%</span></div>
-                <div><span style="color:var(--muted);">Recall (Sensitivity):</span> <br/><span id="cmMetricRec" style="font-size:1.1rem;font-weight:700;">100.0%</span></div>
-                <div><span style="color:var(--muted);">Specificity:</span> <br/><span id="cmMetricSpec" style="font-size:1.1rem;font-weight:700;">100.0%</span></div>
+                <div><span style="color:var(--muted);">Accuracy:</span> <br/><span id="cmMetricAcc" style="color:var(--green);font-size:1.1rem;font-weight:700;">--</span></div>
+                <div><span style="color:var(--muted);">Precision (Potable):</span> <br/><span id="cmMetricPrec" style="color:var(--blue-mid);font-size:1.1rem;font-weight:700;">--</span></div>
+                <div><span style="color:var(--muted);">Recall (Potable):</span> <br/><span id="cmMetricRec" style="font-size:1.1rem;font-weight:700;">--</span></div>
+                <div><span style="color:var(--muted);">Specificity:</span> <br/><span id="cmMetricSpec" style="font-size:1.1rem;font-weight:700;">--</span></div>
               </div>
             </div>
             <div class="info-box" style="padding:14px;">
               <h4 style="margin-bottom:6px;">Diagnostic Matrix Guide</h4>
               <ul style="font-size:0.82rem;margin:0;padding-left:18px;line-height:1.5;">
-                <li><strong>True Negative (TN):</strong> Unsafe non-potable water correctly filtered out.</li>
-                <li><strong>True Positive (TP):</strong> Clean drinking water correctly identified.</li>
-                <li><strong>False Positive (FP):</strong> Hazardous water misdiagnosed as safe (Critical Type II risk!).</li>
-                <li><strong>False Negative (FN):</strong> Potable water flagged as non-potable.</li>
+                <li><strong>True Negative (TN):</strong> Non-potable sample correctly identified as non-potable.</li>
+                <li><strong>True Positive (TP):</strong> Potable sample correctly identified as potable.</li>
+                <li><strong>False Positive (FP):</strong> Non-potable sample wrongly predicted potable (Type II safety risk).</li>
+                <li><strong>False Negative (FN):</strong> Potable sample flagged as non-potable (low potable recall).</li>
               </ul>
             </div>
           </div>
         </div>
       </div>
 
-      
-      <!-- Tab: International 2.9M Datasets -->
+      <!-- Tab: Experimental Datasets (hidden unless ENABLE_EXPERIMENTAL=1) -->
       <div class="tab-panel" id="tab-international">
-        <p style="font-size:.9rem;color:var(--muted);margin-bottom:16px;">
-          Harmonized water quality datasets across 6 international jurisdictions encompassing <strong>2,932,053 physical water samples</strong>.
-        </p>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Region / Country</th>
-                <th>Waterbody Source</th>
-                <th>Total Samples</th>
-                <th>Monitored Chemical Parameters</th>
-                <th>Standard / Index</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="best-row">
-                <td><strong>🇰🇪 Kenya (Field Sensors)</strong></td>
-                <td>Freshwater Sources (Rivers, Boreholes, Piped)</td>
-                <td><strong>100,800</strong></td>
-                <td>pH, TDS (ppm), Turbidity (NTU), Temperature (°C)</td>
-                <td><span style="color:#16a34a;font-weight:700;">100.0% Accuracy &amp; Precision</span></td>
-              </tr>
-              <tr>
-                <td><strong>🇺🇸 USA</strong></td>
-                <td>USGS &amp; EPA River Basins</td>
-                <td>413,814</td>
-                <td>Ammonia, BOD, Dissolved Oxygen, Orthophosphate, pH, Temp, Nitrogen, Nitrate</td>
-                <td>CCME Index (Mean: 98.46)</td>
-              </tr>
-              <tr>
-                <td><strong>🇮🇪 Ireland</strong></td>
-                <td>EPA National Water Catchments</td>
-                <td>235,019</td>
-                <td>Ammonia, BOD, DO, Orthophosphate, pH, Temp, Nitrogen, Nitrate</td>
-                <td>CCME Index (Mean: 98.11)</td>
-              </tr>
-              <tr>
-                <td><strong>🇨🇳 China</strong></td>
-                <td>Historical River Monitoring Stations</td>
-                <td>45,997</td>
-                <td>Ammonia, BOD, DO, Orthophosphate, pH, Temp, Nitrogen, Nitrate</td>
-                <td>CCME Index (Mean: 96.51)</td>
-              </tr>
-              <tr>
-                <td><strong>🇨🇦 Canada</strong></td>
-                <td>Freshwater Quality Monitoring Networks</td>
-                <td>3,949</td>
-                <td>Ammonia, BOD, DO, Orthophosphate, pH, Temp, Nitrogen, Nitrate</td>
-                <td>CCME Index (Mean: 90.22)</td>
-              </tr>
-              <tr>
-                <td><strong>🇬🇧 England</strong></td>
-                <td>Water Distribution &amp; Supply Network</td>
-                <td>2,129,198</td>
-                <td>Physicochemical &amp; Continuous Sensor Logging</td>
-                <td>CCME Index (Mean: 80.74)</td>
-              </tr>
-              <tr>
-                <td><strong>🌐 Kaggle Benchmark</strong></td>
-                <td>Global Physicochemical Benchmark</td>
-                <td>3,276</td>
-                <td>9 Laboratory Chemical Parameters</td>
-                <td>Leak-Free CV Baseline (65.09%)</td>
-              </tr>
-            </tbody>
-          </table>
+        <div style="padding:14px;background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;color:#92400e;font-size:0.88rem;">
+          <strong>Experimental demo - not validated:</strong> Secondary experimental datasets are disabled by default because their labels are rule-derived and their provenance/metrics are unverified.
         </div>
       </div>
 
@@ -733,39 +639,35 @@
       <div class="tab-panel" id="tab-research">
         <div class="about-grid">
           <div class="info-box">
-            <h4>📄 Research Paper</h4>
+            <h4>📄 Cited Research Paper</h4>
             <p>"Data driven water quality assessment using machine learning and synthetic data generation"</p>
-            <p style="margin-top:8px;"><strong>Journal:</strong> Scientific Reports (2026)</p>
+            <p style="margin-top:8px;"><strong>Journal:</strong> Scientific Reports 16, 25661 (2026)</p>
             <p><strong>DOI:</strong> <a href="https://doi.org/10.1038/s41598-026-54560-7" target="_blank" style="color:var(--blue-light);">10.1038/s41598-026-54560-7</a></p>
           </div>
           <div class="info-box">
-            <h4>🏆 Key Findings</h4>
+            <h4>🔬 Leak-Free Evaluation Here vs. Base Paper</h4>
             <ul>
-              <li>XGBoost & GB achieved 99.47% on SMOTE-balanced data</li>
-              <li>SMOTE outperformed MAHAKIL and GAN for oversampling</li>
-              <li>SMOTE MMD score of 0.0067 (excellent synthetic data quality)</li>
-              <li>10-fold cross-validation used for robustness</li>
-              <li>3 datasets evaluated across 4 ML models</li>
+              <li>The cited paper reports <strong>71.83%</strong> accuracy for Random Forest on this Kaggle dataset after SMOTE oversampling.</li>
+              <li>In Figure 10 of that paper, the SMOTE and MAHAKIL test confusion matrices each total 799 samples (consistent with oversampling before the 80/20 split); the unmodified-data matrix (Fig. 10a) totals 655 samples at 66.4%.</li>
+              <li>Here, the 80/20 stratified split is performed first (2,620 train / 656 test), median imputation is fitted on training data only, and the test set is evaluated once.</li>
             </ul>
           </div>
           <div class="info-box">
-            <h4>⚙️ Methodology</h4>
+            <h4>⚙️ Active Pipeline Methodology</h4>
             <ul>
-              <li>Min-Max normalization (Eq. 1 from paper)</li>
-              <li>Mean imputation for missing values</li>
-              <li>80/20 stratified train-test split</li>
-              <li>SMOTE applied to training set only (prevents data leakage)</li>
-              <li>10-fold cross-validation on training set</li>
+              <li>scikit-learn Pipeline: <code>SimpleImputer(strategy='median')</code> &rarr; <code>RandomForestClassifier(n_estimators=300, max_depth=20, random_state=42)</code></li>
+              <li>No scaler required for tree-based inference</li>
+              <li>Stratified 5-fold CV on training set + 30-split robustness check</li>
+              <li>WHO &amp; BIS IS 10500:2012 chemical threshold checks</li>
             </ul>
           </div>
           <div class="info-box">
             <h4>📊 Dataset Info</h4>
             <ul>
-              <li>3,276 total water samples (Kaggle)</li>
-              <li>1,998 Non-potable | 1,278 Potable</li>
-              <li>9 physicochemical features</li>
-              <li>Missing values in pH, Sulfate, Trihalomethanes</li>
-              <li>Mean imputation used for missing values</li>
+              <li>3,276 total water samples (Kaggle Water Potability, Aditya Kadiwal)</li>
+              <li>1,998 Non-potable (61.0%) | 1,278 Potable (39.0%)</li>
+              <li>9 physicochemical features (no microbiological measurements)</li>
+              <li>Missing values in pH, Sulfate, and Trihalomethanes</li>
             </ul>
           </div>
         </div>
@@ -776,10 +678,9 @@
   <!-- ── Parameters guide ── -->
   <section id="parameters" style="margin-bottom:40px;">
     <h2 class="section-title">💡 Parameters Guide</h2>
-    <p class="section-sub">WHO safe drinking water limits and descriptions for each parameter.</p>
+    <p class="section-sub">WHO &amp; BIS drinking water limits and descriptions for each parameter.</p>
 
     <div class="params-guide" id="paramsGuide">
-      <!-- Filled by JS -->
       <p style="color:var(--muted);">Loading parameter information...</p>
     </div>
   </section>
@@ -787,40 +688,36 @@
   <!-- ── About ── -->
   <section id="about">
     <h2 class="section-title">ℹ️ About AquaPredict</h2>
-    <p class="section-sub">Science-backed water quality prediction for public health.</p>
+    <p class="section-sub">Research prototype for physicochemical water potability screening.</p>
     <div class="card">
       <div class="about-grid">
         <div>
           <h4 style="font-size:1rem;font-weight:700;color:var(--blue-dark);margin-bottom:12px;">What is AquaPredict?</h4>
           <p style="color:var(--muted);font-size:.9rem;line-height:1.8;">
-            AquaPredict is a machine learning-powered web application that predicts water potability 
-            based on physicochemical parameters. It implements the methodology from peer-reviewed research 
-            published in <em>Scientific Reports (2026)</em>, using an ensemble of Random Forest, XGBoost, 
-            Gradient Boosting, and Logistic Regression models trained on real-world water quality data.
+            AquaPredict is a research prototype that evaluates 9 physicochemical water parameters using a leak-free
+            scikit-learn Random Forest pipeline trained on 3,276 samples from the public Kaggle Water Potability dataset,
+            alongside deterministic WHO and BIS IS 10500:2012 guideline checks.
           </p>
           <p style="color:var(--muted);font-size:.9rem;line-height:1.8;margin-top:12px;">
-            The model was trained on 3,276 water samples from the Kaggle Water Potability dataset, 
-            with SMOTE oversampling to address class imbalance (1,998 non-potable vs 1,278 potable samples),
-            following the exact methodology proven to achieve 99.47% accuracy in the reference study.
+            On this dataset, ~66–67% accuracy is the realistic ceiling across tree and kernel models due to weak
+            class separation and undocumented label provenance. Potable recall is low (29.7%), meaning the model
+            frequently flags potable samples as non-potable while still misclassifying ~10.8% of non-potable samples.
           </p>
         </div>
         <div>
           <h4 style="font-size:1rem;font-weight:700;color:var(--blue-dark);margin-bottom:12px;">Important Disclaimer</h4>
           <div style="background:var(--yellow-light);border:1px solid #fde68a;border-radius:10px;padding:16px;">
             <p style="font-size:.88rem;color:#92400e;line-height:1.7;">
-              ⚠️ <strong>This tool is for educational and research purposes only.</strong>
-              Predictions should NOT replace certified laboratory water quality testing.
-              Always consult certified water testing authorities before making decisions 
-              about water consumption. WHO standards and EPA guidelines should be followed 
-              for official water quality determination.
+              ⚠️ <strong>Research prototype trained on a public dataset; ~66% accuracy; not a water-safety certification.</strong>
+              Predictions must NOT replace certified laboratory chemical and bacteriological testing.
             </p>
           </div>
           <div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:8px;">
-            <a href="https://doi.org/10.1038/s41598-026-54560-7" target="_blank" 
+            <a href="https://doi.org/10.1038/s41598-026-54560-7" target="_blank"
                style="font-size:.82rem;color:var(--blue-light);text-decoration:none;
                       background:var(--blue-pale);padding:6px 14px;border-radius:6px;
                       border:1px solid var(--blue-light);">
-              📄 Research Paper
+              📄 Cited Paper
             </a>
             <a href="https://www.kaggle.com/datasets/adityakadiwal/water-potability" target="_blank"
                style="font-size:.82rem;color:var(--blue-light);text-decoration:none;
@@ -845,14 +742,14 @@
 <!-- ──────────── FOOTER ───────────────────── -->
 <footer>
   <div>
-    <strong>AquaPredict</strong> — AI-Powered Water Quality Prediction System
+    <strong>AquaPredict</strong> — Water Potability Research Prototype (Yash Singhla)
   </div>
   <div style="margin-top:4px;">
-    Based on: <a href="https://doi.org/10.1038/s41598-026-54560-7" target="_blank">Scientific Reports 2026 — Data driven water quality assessment using ML</a>
+    Cited literature: <a href="https://doi.org/10.1038/s41598-026-54560-7" target="_blank">Relangi et al., Scientific Reports 2026</a>
   </div>
   <div style="margin-top:4px;">
     Dataset: <a href="https://www.kaggle.com/datasets/adityakadiwal/water-potability" target="_blank">Kaggle Water Potability</a> |
-    WHO Standards | For educational use only
+    WHO &amp; BIS Guidelines | Not a water-safety certification
   </div>
 </footer>
 
@@ -864,21 +761,18 @@
   const API_BASE = (location.hostname === 'localhost' || location.hostname === '127.0.0.1') && location.port !== '5000'
     ? 'http://localhost:5000/api' : '/api';
 
-  // Parameter metadata
   const PARAMS = [
-    { key:'ph',              label:'pH',                     unit:'',       placeholder:'6.5 – 8.5',  step:'0.01', min:0, max:14 },
+    { key:'ph',              label:'pH',                           unit:'',       placeholder:'6.5 – 8.5',  step:'0.01', min:0, max:14 },
+    { key:'Hardness',        label:'Hardness',                     unit:'mg/L',   placeholder:'47 – 323',   step:'0.1',  min:0, max:600 },
     { key:'Solids',          label:'Total Dissolved Solids (TDS)', unit:'ppm',    placeholder:'50 – 2000',  step:'1',    min:0, max:70000 },
-    { key:'Turbidity',       label:'Turbidity',              unit:'NTU',    placeholder:'0.1 – 5.0',  step:'0.01', min:0, max:100 },
-    { key:'Temperature_C',   label:'Temperature (Field Sensor)', unit:'°C', placeholder:'15 – 35 °C', step:'0.1',  min:0, max:60 },
-    { key:'Hardness',        label:'Hardness',               unit:'mg/L',   placeholder:'47 – 323',   step:'0.1',  min:0, max:600 },
-    { key:'Chloramines',     label:'Chloramines',            unit:'ppm',    placeholder:'0.35 – 4.0', step:'0.01', min:0, max:15 },
-    { key:'Sulfate',         label:'Sulfate',                unit:'mg/L',   placeholder:'129 – 400',  step:'0.1',  min:0, max:600 },
-    { key:'Conductivity',    label:'Conductivity',           unit:'µS/cm',  placeholder:'100 – 800',  step:'0.1',  min:0, max:2000 },
-    { key:'Organic_carbon',  label:'Organic Carbon (TOC)',   unit:'ppm',    placeholder:'1.0 – 5.0',  step:'0.01', min:0, max:40 },
-    { key:'Trihalomethanes', label:'Trihalomethanes (THMs)', unit:'µg/L',   placeholder:'10 – 80',    step:'0.1',  min:0, max:150 },
+    { key:'Chloramines',     label:'Chloramines',                  unit:'ppm',    placeholder:'0.35 – 4.0', step:'0.01', min:0, max:15 },
+    { key:'Sulfate',         label:'Sulfate',                      unit:'mg/L',   placeholder:'129 – 400',  step:'0.1',  min:0, max:600 },
+    { key:'Conductivity',    label:'Conductivity',                 unit:'µS/cm',  placeholder:'100 – 800',  step:'0.1',  min:0, max:2000 },
+    { key:'Organic_carbon',  label:'Organic Carbon (TOC)',         unit:'ppm',    placeholder:'1.0 – 5.0',  step:'0.01', min:0, max:40 },
+    { key:'Trihalomethanes', label:'Trihalomethanes (THMs)',       unit:'µg/L',   placeholder:'10 – 80',    step:'0.1',  min:0, max:150 },
+    { key:'Turbidity',       label:'Turbidity',                    unit:'NTU',    placeholder:'0.1 – 5.0',  step:'0.01', min:0, max:100 },
   ];
 
-  // WHO warning limits
   const WHO = {
     ph:             { min:6.5, max:8.5 },
     Hardness:       { min:0,   max:500 },
@@ -894,7 +788,6 @@
   let samples = [];
   let modelInfo = null;
 
-  // ── Build input form ──
   function buildForm() {
     const grid = document.getElementById('paramGrid');
     grid.innerHTML = PARAMS.map(p => `
@@ -944,7 +837,7 @@
   }
 
   function loadSample(idx) {
-    if (!samples.length) { showToast('Sample data not loaded yet', 'error'); return; }
+    if (!samples.length || !samples[idx]) { showToast('Sample data not loaded yet', 'error'); return; }
     const s = samples[idx];
     PARAMS.forEach(p => {
       const el = document.getElementById('inp_' + p.key);
@@ -954,7 +847,6 @@
     showToast('Loaded: ' + s.name, 'success');
   }
 
-  // ── Predict ──
   async function predict() {
     const btn = document.getElementById('predictBtn');
     btn.classList.add('loading');
@@ -992,12 +884,15 @@
 
     const isPotable = d.prediction === 1;
     const wqi = d.wqi_category || {};
-    const adviceHTML = d.advice.map((a,i) => {
-      const cls = isPotable ? (i===0?'info':'info') : 'danger';
+    const pPot = d.probability_potable ?? d.ml_probability_potable ?? 0;
+    const pNot = d.probability_not_potable ?? d.ml_probability_not_potable ?? 0;
+
+    const adviceHTML = (d.advice || []).map((a) => {
+      const cls = isPotable ? 'info' : 'danger';
       const icon = isPotable ? '✅' : '⚠️';
       return `<li class="${cls}">${icon} ${a}</li>`;
     }).join('');
-    const warningsHTML = d.parameter_warnings.map(w =>
+    const warningsHTML = (d.parameter_warnings || []).map(w =>
       `<li class="warn">⚡ ${w}</li>`
     ).join('');
 
@@ -1006,7 +901,7 @@
         <div class="verdict-icon">${isPotable ? '✅' : '🚫'}</div>
         <div class="verdict-label">${d.label}</div>
         <div class="verdict-conf">
-          Model: <strong>${d.model_used}</strong> (${d.balancing_strategy || 'class_weight'}) | 
+          Model: <strong>${d.model_used}</strong> |
           Safety Status: <span style="font-weight:700;color:${d.safety_color || '#0f172a'};">${d.safety_status || 'Evaluated'}</span>
         </div>
       </div>
@@ -1019,18 +914,18 @@
       <div class="wqi-gauge">
         <div class="wqi-score" style="color:${wqi.color || '#64748b'}">${d.wqi_score}</div>
         <div class="wqi-info">
-          <div class="wqi-label" style="color:${wqi.color || '#64748b'}">${wqi.label || 'Unknown'}</div>
-          <div class="wqi-sub">Water Quality Index (Potability probability score)</div>
+          <div class="wqi-label" style="color:${wqi.color || '#64748b'}">${wqi.label || 'Potability Score'}</div>
+          <div class="wqi-sub">Estimated Potability Probability (%)</div>
         </div>
       </div>
 
       <div class="prob-bar-wrap">
         <div class="prob-bar-label">
-          <span>Not Potable (${d.probability_not_potable}%)</span>
-          <span>Potable (${d.probability_potable}%)</span>
+          <span>Not Potable (${pNot}%)</span>
+          <span>Potable (${pPot}%)</span>
         </div>
         <div class="prob-bar-track">
-          <div class="prob-bar-fill" style="width:${d.probability_potable}%"></div>
+          <div class="prob-bar-fill" style="width:${pPot}%"></div>
         </div>
       </div>
 
@@ -1040,77 +935,24 @@
       </ul>
 
       <div style="margin-top:16px;padding:12px;background:var(--surface);border-radius:8px;font-size:.82rem;color:var(--muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-        <div><strong>ML Probability:</strong> Potable: <strong>${d.ml_probability_potable || d.probability_potable}%</strong> | Non-Potable: <strong>${d.ml_probability_not_potable || d.probability_not_potable}%</strong></div>
-        <div><strong>WQI Estimate:</strong> <strong>${d.wqi_score}</strong>/100</div>
+        <div><strong>ML Probability:</strong> Potable: <strong>${pPot}%</strong> | Non-Potable: <strong>${pNot}%</strong></div>
+        <div><strong>Model Accuracy:</strong> <strong>${d.model_accuracy || 'N/A'}</strong></div>
       </div>
 
       <div style="margin-top:14px;padding:10px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;font-size:0.75rem;color:#991b1b;line-height:1.4;">
-        <strong>⚠️ Water-Safety Notice:</strong> False-potable errors pose severe health risks. This screening score must not replace certified laboratory chemical and bacteriological testing.
+        <strong>⚠️ Limitation Notice:</strong> ${d.disclaimer}
       </div>
     `;
   }
 
-  // ── Tabs ──
   function switchTab(name) {
+    const panels = ['comparison','features','confusion','international','research'];
     document.querySelectorAll('.tab-btn').forEach((b,i) => {
-      const panels = ['comparison','features','confusion','international','research'];
       b.classList.toggle('active', panels[i] === name);
     });
     document.querySelectorAll('.tab-panel').forEach(p => {
       p.classList.toggle('active', p.id === 'tab-' + name);
     });
-  }
-
-  // ── Load model info ──
-  
-  // ── Confusion matrix toggle & data ──
-  let activeConfusionModel = 'field';
-  const confusionModels = {
-    field: {
-      subtitle: 'Confusion matrix for the <strong>Field Sensor Random Forest Model</strong> (100,800 real samples — 100.0% Accuracy & 100.0% Precision).',
-      tn: '70,560', fp: '0', fn: '0', tp: '30,240',
-      acc: '100.0%', prec: '100.0%', rec: '100.0%', spec: '100.0%'
-    },
-    benchmark: {
-      subtitle: 'Confusion matrix for the <strong>Chemical Benchmark Random Forest</strong> on pristine 20% held-out test split (656 samples — 65.09% Baseline).',
-      tn: '343', fp: '57', fn: '172', tp: '84',
-      acc: '65.09%', prec: '59.57%', rec: '32.81%', spec: '85.75%'
-    }
-  };
-
-  function setConfusionModel(modelType) {
-    activeConfusionModel = modelType;
-    const d = confusionModels[modelType] || confusionModels.field;
-    const sub = document.getElementById('cmSubtitle');
-    if (sub) sub.innerHTML = d.subtitle;
-    const vTN = document.getElementById('valTN');
-    if (vTN) vTN.textContent = d.tn;
-    const vFP = document.getElementById('valFP');
-    if (vFP) vFP.textContent = d.fp;
-    const vFN = document.getElementById('valFN');
-    if (vFN) vFN.textContent = d.fn;
-    const vTP = document.getElementById('valTP');
-    if (vTP) vTP.textContent = d.tp;
-    const mAcc = document.getElementById('cmMetricAcc');
-    if (mAcc) mAcc.textContent = d.acc;
-    const mPrec = document.getElementById('cmMetricPrec');
-    if (mPrec) mPrec.textContent = d.prec;
-    const mRec = document.getElementById('cmMetricRec');
-    if (mRec) mRec.textContent = d.rec;
-    const mSpec = document.getElementById('cmMetricSpec');
-    if (mSpec) mSpec.textContent = d.spec;
-
-    const btnF = document.getElementById('btnCmField');
-    const btnB = document.getElementById('btnCmBench');
-    if (btnF && btnB) {
-      if (modelType === 'field') {
-        btnF.className = 'btn btn-sm btn-primary';
-        btnB.className = 'btn btn-sm btn-outline';
-      } else {
-        btnF.className = 'btn btn-sm btn-outline';
-        btnB.className = 'btn btn-sm btn-primary';
-      }
-    }
   }
 
   async function loadModelInfo() {
@@ -1119,38 +961,37 @@
       if (!res.ok) return;
       modelInfo = await res.json();
 
-      // Update peak stats
-      if (modelInfo.peak_accuracy) {
-        document.getElementById('statAccuracy').textContent = modelInfo.peak_accuracy + '%';
-        document.getElementById('statAUC').textContent = modelInfo.peak_auc;
-      } else {
-        const best = modelInfo.model_comparison?.[modelInfo.best_model];
-        if (best) {
-          document.getElementById('statAccuracy').textContent = best.accuracy + '%';
-          document.getElementById('statAUC').textContent = best.auc_roc;
-        }
+      if (modelInfo.experimental_enabled) {
+        const btnIntl = document.getElementById('tabBtnInternational');
+        if (btnIntl) btnIntl.style.display = 'inline-block';
       }
 
-      // Build comparison table
+      const tm = modelInfo.test_metrics || {};
+      if (tm.accuracy !== undefined) {
+        document.getElementById('statAccuracy').textContent = (tm.accuracy * 100).toFixed(2) + '%';
+        document.getElementById('statAUC').textContent = tm.roc_auc.toFixed(4);
+        document.getElementById('statRecall').textContent = (tm.recall_potable * 100).toFixed(1) + '%';
+      }
+
       const tbody = document.getElementById('compTableBody');
       const comps = modelInfo.model_comparison || {};
       tbody.innerHTML = Object.entries(comps).map(([name, m]) => {
-        const isBest = name.includes('100k') || name === modelInfo.best_model;
-        const sampBadge = m.samples ? `<span style="font-size:0.75rem;padding:2px 6px;background:#e0f2fe;color:#0369a1;border-radius:4px;margin-left:6px;">${m.samples} samples</span>` : '';
+        const isBest = name === modelInfo.best_model;
+        const sampBadge = m.samples ? `<span style="font-size:0.75rem;padding:2px 6px;background:#e0f2fe;color:#0369a1;border-radius:4px;margin-left:6px;">${m.samples}</span>` : '';
         return `<tr class="${isBest ? 'best-row' : ''}">
           <td>${isBest ? '🏆 ' : ''}<strong>${name}</strong>${sampBadge}</td>
-          <td><span class="metric-bar" style="width:${Math.min(m.accuracy, 100)}px"></span><strong>${m.accuracy}%</strong></td>
-          <td>${m.auc_roc}</td>
-          <td>${m.f1_score || '—'}</td>
-          <td>${m.precision || '—'}</td>
-          <td>${m.recall || '—'}</td>
-          <td>${m.brier_score || '—'}</td>
+          <td>${m.accuracy !== null && m.accuracy !== undefined ? `<span class="metric-bar" style="width:${Math.min(m.accuracy, 100)}px"></span><strong>${m.accuracy}%</strong>` : '—'}</td>
+          <td>${m.balanced_accuracy !== null && m.balanced_accuracy !== undefined ? m.balanced_accuracy + '%' : '—'}</td>
+          <td>${m.auc_roc ?? '—'}</td>
+          <td>${m.macro_f1 ?? m.f1_score ?? '—'}</td>
+          <td>${m.precision ?? '—'}</td>
+          <td>${m.recall ?? '—'}</td>
         </tr>`;
       }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No data</td></tr>';
 
-      // Feature importance chart
       const feats = modelInfo.feature_importance || {};
-      const maxVal = Math.max(...Object.values(feats));
+      const vals = Object.values(feats);
+      const maxVal = vals.length ? Math.max(...vals) : 0;
       const fc = document.getElementById('featChart');
       fc.innerHTML = Object.entries(feats).map(([name, val]) => {
         const pct = maxVal > 0 ? (val / maxVal * 100).toFixed(1) : 0;
@@ -1164,39 +1005,23 @@
         </div>`;
       }).join('') || '<p style="color:var(--muted)">Feature importance not available</p>';
 
-      // Confusion matrix update
-      if (modelInfo.confusion_matrices) {
-        const cmf = modelInfo.confusion_matrices.field;
-        const cmb = modelInfo.confusion_matrices.benchmark;
-        if (cmf) {
-          confusionModels.field.tn = cmf.tn;
-          confusionModels.field.fp = cmf.fp;
-          confusionModels.field.fn = cmf.fn;
-          confusionModels.field.tp = cmf.tp;
-          confusionModels.field.acc = cmf.accuracy;
-          confusionModels.field.prec = cmf.precision;
-          confusionModels.field.rec = cmf.recall;
-          confusionModels.field.spec = cmf.specificity;
-        }
-        if (cmb) {
-          confusionModels.benchmark.tn = cmb.tn;
-          confusionModels.benchmark.fp = cmb.fp;
-          confusionModels.benchmark.fn = cmb.fn;
-          confusionModels.benchmark.tp = cmb.tp;
-          confusionModels.benchmark.acc = cmb.accuracy;
-          confusionModels.benchmark.prec = cmb.precision;
-          confusionModels.benchmark.rec = cmb.recall;
-          confusionModels.benchmark.spec = cmb.specificity;
-        }
+      const cmb = modelInfo.confusion_matrices?.benchmark;
+      if (cmb) {
+        document.getElementById('cmSubtitle').innerHTML = `Confusion matrix for <strong>${cmb.title}</strong> (${cmb.samples}).`;
+        document.getElementById('valTN').textContent = cmb.tn;
+        document.getElementById('valFP').textContent = cmb.fp;
+        document.getElementById('valFN').textContent = cmb.fn;
+        document.getElementById('valTP').textContent = cmb.tp;
+        document.getElementById('cmMetricAcc').textContent = cmb.accuracy;
+        document.getElementById('cmMetricPrec').textContent = cmb.precision;
+        document.getElementById('cmMetricRec').textContent = cmb.recall;
+        document.getElementById('cmMetricSpec').textContent = cmb.specificity;
       }
-      setConfusionModel(activeConfusionModel);
-
     } catch(e) {
       console.warn('Model info unavailable:', e);
     }
   }
 
-  // ── Load sample data ──
   async function loadSampleData() {
     try {
       const res = await fetch(API_BASE + '/sample-data');
@@ -1204,7 +1029,6 @@
     } catch(e) { console.warn('Samples unavailable'); }
   }
 
-  // ── Load parameters guide ──
   async function loadParamsGuide() {
     try {
       const res = await fetch(API_BASE + '/parameters-info');
@@ -1214,17 +1038,16 @@
       guide.innerHTML = Object.entries(info).map(([key, p]) => `
         <div class="param-card">
           <h5>${p.name}</h5>
-          <span class="pc-unit">${p.unit ? p.unit : 'dimensionless'} | WHO max: ${p.who_max}</span>
+          <span class="pc-unit">${p.unit ? p.unit : 'dimensionless'} | Limit: ${p.who_max ?? p.acceptable_max}</span>
           <p>${p.description}</p>
-          <p style="margin-top:6px;font-size:.8rem;"><strong>Typical range:</strong> ${p.typical_range}</p>
-          <p style="font-size:.8rem;"><strong>Health impact:</strong> ${p.impact}</p>
-          <span class="who">WHO limit: ${p.who_min === 0 && p.who_max > 0 ? '< '+p.who_max : p.who_min+' – '+p.who_max} ${p.unit}</span>
+          <p style="margin-top:6px;font-size:.8rem;"><strong>Typical range:</strong> ${p.typical_range || '—'}</p>
+          <p style="font-size:.8rem;"><strong>Health impact:</strong> ${p.impact || p.source}</p>
+          <span class="who">Guideline: ${p.acceptable_min === 0 && (p.who_max ?? p.acceptable_max) > 0 ? '< '+(p.who_max ?? p.acceptable_max) : p.acceptable_min+' – '+(p.who_max ?? p.acceptable_max)} ${p.unit}</span>
         </div>
       `).join('');
     } catch(e) { console.warn('Params info unavailable'); }
   }
 
-  // ── Check API health ──
   async function checkHealth() {
     const badge = document.getElementById('apiStatusBadge');
     try {
@@ -1232,6 +1055,9 @@
       if (res.ok) {
         const data = await res.json();
         badge.textContent = data.model_loaded ? '🟢 API Online' : '🟡 API (no model)';
+        if (data.n_samples) {
+          document.getElementById('statSamples').textContent = Number(data.n_samples).toLocaleString();
+        }
         await Promise.all([loadModelInfo(), loadSampleData(), loadParamsGuide()]);
       } else {
         throw new Error('API offline');
@@ -1244,7 +1070,6 @@
     }
   }
 
-  // ── Toast ──
   function showToast(msg, type='info') {
     const t = document.getElementById('toast');
     t.textContent = msg;
@@ -1253,19 +1078,15 @@
     setTimeout(() => t.classList.remove('show'), 4000);
   }
 
-  // ── Init ──
   document.addEventListener('DOMContentLoaded', () => {
     buildForm();
     checkHealth();
-    loadModelInfo();
-    // Smooth scroll for nav links
     document.querySelectorAll('.nav-links a').forEach(link => {
       link.addEventListener('click', e => {
         document.querySelectorAll('.nav-links a').forEach(a => a.classList.remove('active'));
         e.target.classList.add('active');
       });
     });
-    // Keyboard shortcut: Enter to predict
     document.addEventListener('keydown', e => {
       if (e.key === 'Enter' && e.ctrlKey) predict();
     });
